@@ -279,6 +279,7 @@ class _IpayConsumerState extends ConsumerState<IpayConsumer>
   }
 
   Future<void> _init() async {
+    if (!mounted) return;
     final status = await _checkStatus(_payment, ref, context);
     if (mounted) {
       setState(() {
@@ -876,21 +877,21 @@ class _IpayVisaMasterCardState extends ConsumerState<IpayVisaMasterCard> {
           ..setNavigationDelegate(
             NavigationDelegate(
               onPageFinished: (data) async {
+                if (!mounted) return;
                 if (data.startsWith(
                   'https://i-pay.money/api/sdk/v1/emv_challenges?reference=${widget.reference}',
                 )) {
                   final status = await _checkStatus(_payment, ref, context);
+                  if (!mounted) return;
                   if (status == TransactionStatus.succeeded) {
-                    if (mounted) {
-                      widget.callback(
-                        json.encode({
-                          "status": "success",
-                          "reference": widget.reference,
-                          "public_reference": widget.publicReference,
-                        }),
-                      );
-                      Navigator.pop(context);
-                    }
+                    widget.callback(
+                      json.encode({
+                        "status": "success",
+                        "reference": widget.reference,
+                        "public_reference": widget.publicReference,
+                      }),
+                    );
+                    Navigator.pop(context);
                   }
                 }
               },
@@ -920,6 +921,7 @@ Future<TransactionStatus> _checkStatus(
   await Future.doWhile(() async {
     if (!context.mounted) return false;
     await Future.delayed(const Duration(milliseconds: 800));
+    if (!context.mounted) return false;
     timer++;
     if (kDebugMode) {
       logger('_checkStatus timer : $timer');
