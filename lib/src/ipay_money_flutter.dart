@@ -1,11 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ipay_money_flutter_sdk/ipay_money_flutter_sdk.dart';
-import 'package:ipay_money_flutter_sdk/src/providers/ipay_payment_provider.dart';
 import 'package:ipay_money_flutter_sdk/src/utils/formaters.dart';
 import 'package:ipay_money_flutter_sdk/src/utils/utils.dart';
 import 'package:ipay_money_flutter_sdk/src/utils/validators.dart';
@@ -91,10 +88,17 @@ class IpayPayments {
     this.paymentTimeoutIcon,
   });
 
+  /// The i-pay.money client. Leave it out: it is there for tests.
+  @visibleForTesting
+  IpayApi? api;
+
   Future<void> ipayPayment({
     required BuildContext context,
     required void Function(String) callback,
   }) async {
+    final prefix = referencePrefix
+        .replaceAll(' ', '')
+        .replaceAll(RegExp(r'[^a-zA-Z0-9 .()\-\s]'), '-');
     final payment = Payment(
       cvv: cvv,
       pan: pan,
@@ -108,101 +112,26 @@ class IpayPayments {
       targetEnvironment: targetEnvironment,
       paymentType: paymentType,
       timeOut: timeOut,
-      referencePrefix: referencePrefix
-          .replaceAll(' ', '')
-          .replaceAll(RegExp(r'[^a-zA-Z0-9 .()\-\s]'), '-'),
-      transactionId: transactionId,
+      referencePrefix: prefix,
+      // Made once, here: a retry sends the same id, never a new payment.
+      transactionId: transactionId ?? generateTransactionId(prefix),
     );
 
-    final isCardPayment = payment.paymentType == PaymentType.card;
-    final paymentWidget = ProviderScope(
-      child: Consumer(
-        builder: (context, ref, child) {
-          final startPayment = ref.watch(ipayPaymentProvider(payment: payment));
-
-          return startPayment.when(
-            data: (value) {
-              var val = jsonDecode(value);
-              if (isCardPayment) {
-                if (val['state'] == 'AWAIT_3DS') {
-                  final cardPayment = ref.watch(
-                    ipayVisaMasterCardPaymentProvider(
-                      authorization: payment.authorization!,
-                      targetEnvironment: convertEnumToString(
-                        payment.targetEnvironment!,
-                      ),
-                      orderReference: val['order_reference'],
-                      reference: val['reference'],
-                      paymentReference: val['payment_reference'],
-                    ),
-                  );
-
-                  return cardPayment.when(
-                    data: (url) {
-                      return IpayVisaMasterCard(
-                        payment: payment,
-                        reference: val['reference'],
-                        publicReference: val['public_reference'],
-                        url: url,
-                        callback: callback,
-                      );
-                    },
-                    error: (error, stackTrace) {
-                      return _noConnectionWidgetPlus(context, error, () {
-                        ref.invalidate(ipayVisaMasterCardPaymentProvider);
-                      });
-                    },
-                    loading:
-                        () => const Scaffold(
-                          backgroundColor: Colors.transparent,
-                          body: Center(
-                            child: CircularProgressIndicator(
-                              color: primaryColor,
-                            ),
-                          ),
-                        ),
-                  );
-                } else {
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (context.mounted) Navigator.pop(context);
-                  });
-                  return const SizedBox.shrink();
-                }
-              }
-
-              return IpayConsumer(
-                callback: callback,
-                payment: payment,
-                reference: val['reference'],
-                publicReference: val['public_reference'],
-                paymentSucceededMsg: paymentSucceededMsg,
-                paymentFailedMsg: paymentFailedMsg,
-                paymentTimeoutMsg: paymentTimeoutMsg,
-                paymentTimeoutIcon: paymentTimeoutIcon,
-                nitaCode: val['meta_data']?['code'],
-              );
-            },
-            error: (error, stackTrace) {
-              return _noConnectionWidgetPlus(context, error, () {
-                ref.invalidate(ipayPaymentProvider);
-              });
-            },
-            loading:
-                () => Column(
-                  mainAxisAlignment:
-                      isCardPayment
-                          ? MainAxisAlignment.center
-                          : MainAxisAlignment.start,
-                  children: const [
-                    CircularProgressIndicator(color: primaryColor),
-                  ],
-                ),
-          );
-        },
-      ),
+    final flow = IpayPaymentFlow(
+      payment: payment,
+      api: api ?? IpayApi(),
+      callback: callback,
+      paymentSucceededMsg: paymentSucceededMsg,
+      paymentFailedMsg: paymentFailedMsg,
+      paymentTimeoutMsg: paymentTimeoutMsg,
+      paymentTimeoutIcon: paymentTimeoutIcon,
     );
-    if (isCardPayment) {
-      await showDialog(context: context, builder: (_) => paymentWidget);
+    if (payment.paymentType == PaymentType.card) {
+      await showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => flow,
+      );
     } else {
       await showModalBottomSheet(
         enableDrag: false,
@@ -210,13 +139,137 @@ class IpayPayments {
         isDismissible: false,
         backgroundColor: Colors.transparent,
         context: context,
-        builder: (_) => paymentWidget,
+        builder: (_) => flow,
       );
     }
   }
 }
 
-class IpayConsumer extends ConsumerStatefulWidget {
+/// Starts the payment, then hands over to the card 3-D Secure page or to
+/// the status screen.
+class IpayPaymentFlow extends StatefulWidget {
+  const IpayPaymentFlow({
+    super.key,
+    required this.payment,
+    required this.api,
+    required this.callback,
+    this.paymentSucceededMsg,
+    this.paymentFailedMsg,
+    this.paymentTimeoutMsg,
+    this.paymentTimeoutIcon,
+  });
+
+  final Payment payment;
+  final IpayApi api;
+  final void Function(String) callback;
+  final String? paymentSucceededMsg;
+  final String? paymentFailedMsg;
+  final String? paymentTimeoutMsg;
+  final IconData? paymentTimeoutIcon;
+
+  @override
+  State<IpayPaymentFlow> createState() => _IpayPaymentFlowState();
+}
+
+class _IpayPaymentFlowState extends State<IpayPaymentFlow> {
+  Object? _error;
+  Map<String, dynamic>? _initiated;
+  Uri? _challengeUrl;
+
+  bool get _isCard => widget.payment.paymentType == PaymentType.card;
+
+  @override
+  void initState() {
+    super.initState();
+    _start();
+  }
+
+  /// Sends one request per call: a retry is the user's choice, with the
+  /// same transaction id.
+  Future<void> _start() async {
+    setState(() => _error = null);
+    try {
+      final initiated =
+          _initiated ?? await widget.api.initiatePayment(widget.payment);
+      if (!mounted) return;
+      setState(() => _initiated = initiated);
+      if (_isCard && initiated['state'] == 'AWAIT_3DS') {
+        final url = await widget.api.threeDsChallengeUrl(
+          authorization: widget.payment.authorization!,
+          targetEnvironment: widget.payment.targetEnvironment!,
+          orderReference: '${initiated['order_reference']}',
+          reference: '${initiated['reference']}',
+          paymentReference: '${initiated['payment_reference']}',
+        );
+        if (!mounted) return;
+        setState(() => _challengeUrl = url);
+      }
+    } catch (error, stackTrace) {
+      logger('IpayPaymentFlow: $error\n$stackTrace');
+      if (mounted) setState(() => _error = error);
+    }
+  }
+
+  void _giveUp() {
+    widget.callback(
+      ipayCallbackResult(
+        'failed',
+        transactionId: widget.payment.transactionId,
+        reference: _initiated?['reference']?.toString(),
+        publicReference: _initiated?['public_reference']?.toString(),
+      ),
+    );
+    Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final error = _error;
+    if (error != null) {
+      return _noConnectionWidgetPlus(context, error, _start, _giveUp);
+    }
+    final initiated = _initiated;
+    final waitingFor3ds =
+        _isCard && initiated?['state'] == 'AWAIT_3DS' && _challengeUrl == null;
+    if (initiated == null || waitingFor3ds) {
+      return Column(
+        mainAxisAlignment:
+            _isCard ? MainAxisAlignment.center : MainAxisAlignment.start,
+        children: const [CircularProgressIndicator(color: primaryColor)],
+      );
+    }
+    final reference = '${initiated['reference']}';
+    final publicReference = initiated['public_reference']?.toString();
+    final challengeUrl = _challengeUrl;
+    if (challengeUrl != null) {
+      return IpayVisaMasterCard(
+        payment: widget.payment,
+        api: widget.api,
+        reference: reference,
+        publicReference: publicReference ?? '',
+        url: challengeUrl.toString(),
+        callback: widget.callback,
+      );
+    }
+    // Mobile money, wallets, and a card that needs no 3-D Secure: follow
+    // the payment until it settles.
+    return IpayConsumer(
+      api: widget.api,
+      callback: widget.callback,
+      payment: widget.payment,
+      reference: reference,
+      publicReference: publicReference ?? '',
+      paymentSucceededMsg: widget.paymentSucceededMsg,
+      paymentFailedMsg: widget.paymentFailedMsg,
+      paymentTimeoutMsg: widget.paymentTimeoutMsg,
+      paymentTimeoutIcon: widget.paymentTimeoutIcon,
+      nitaCode: initiated['meta_data']?['code'],
+    );
+  }
+}
+
+class IpayConsumer extends StatefulWidget {
+  final IpayApi? api;
   final String reference;
   final Payment payment;
   final String publicReference;
@@ -227,6 +280,7 @@ class IpayConsumer extends ConsumerStatefulWidget {
   final String? nitaCode;
   final void Function(String) callback;
   const IpayConsumer({
+    this.api,
     required this.payment,
     required this.publicReference,
     required this.reference,
@@ -240,11 +294,12 @@ class IpayConsumer extends ConsumerStatefulWidget {
   });
 
   @override
-  ConsumerState<IpayConsumer> createState() => _IpayConsumerState();
+  State<IpayConsumer> createState() => _IpayConsumerState();
 }
 
-class _IpayConsumerState extends ConsumerState<IpayConsumer>
+class _IpayConsumerState extends State<IpayConsumer>
     with SingleTickerProviderStateMixin {
+  late final IpayApi _api = widget.api ?? IpayApi();
   late final Payment _payment = Payment(
     timeOut: widget.payment.timeOut,
     targetEnvironment: widget.payment.targetEnvironment,
@@ -280,7 +335,7 @@ class _IpayConsumerState extends ConsumerState<IpayConsumer>
 
   Future<void> _init() async {
     if (!mounted) return;
-    final status = await _checkStatus(_payment, ref, context);
+    final status = await _checkStatus(_payment, _api, () => mounted);
     if (mounted) {
       setState(() {
         _transactionStatus = status;
@@ -288,19 +343,25 @@ class _IpayConsumerState extends ConsumerState<IpayConsumer>
       _animController.forward();
       if (status == TransactionStatus.succeeded) {
         _successTimer = Timer(const Duration(seconds: 2), () {
-          if (mounted) {
-            widget.callback(
-              json.encode({
-                "status": "success",
-                "reference": widget.reference,
-                "public_reference": widget.publicReference,
-              }),
-            );
-            Navigator.pop(context);
-          }
+          if (mounted) _finish('success');
         });
       }
     }
+  }
+
+  /// Gives the outcome to the integrator, with the references to check it
+  /// server side, and closes the sheet.
+  void _finish(String status) {
+    _successTimer?.cancel();
+    widget.callback(
+      ipayCallbackResult(
+        status,
+        transactionId: widget.payment.transactionId,
+        reference: widget.reference,
+        publicReference: widget.publicReference,
+      ),
+    );
+    Navigator.pop(context);
   }
 
   @override
@@ -310,8 +371,7 @@ class _IpayConsumerState extends ConsumerState<IpayConsumer>
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         if (mounted) {
-          widget.callback(json.encode({"status": "failed"}));
-          Navigator.pop(context);
+          _finish('failed');
         }
       },
       child: Container(
@@ -459,8 +519,7 @@ class _IpayConsumerState extends ConsumerState<IpayConsumer>
               ),
               onPressed: () {
                 if (mounted) {
-                  widget.callback(json.encode({"status": "failed"}));
-                  Navigator.pop(context);
+                  _finish('failed');
                 }
               },
               child: const Text(
@@ -526,8 +585,7 @@ class _IpayConsumerState extends ConsumerState<IpayConsumer>
               ),
               onPressed: () {
                 if (mounted) {
-                  widget.callback(json.encode({"status": "timeout"}));
-                  Navigator.pop(context);
+                  _finish('timeout');
                 }
               },
               child: const Text(
@@ -604,8 +662,7 @@ class _IpayConsumerState extends ConsumerState<IpayConsumer>
         TextButton(
           onPressed: () {
             if (mounted) {
-              widget.callback(json.encode({"status": "failed"}));
-              Navigator.pop(context);
+              _finish('failed');
             }
           },
           child: Text(
@@ -840,13 +897,15 @@ class _IpayConsumerState extends ConsumerState<IpayConsumer>
   }
 }
 
-class IpayVisaMasterCard extends ConsumerStatefulWidget {
+class IpayVisaMasterCard extends StatefulWidget {
+  final IpayApi? api;
   final String url;
   final String reference;
   final Payment payment;
   final String publicReference;
   final void Function(String) callback;
   const IpayVisaMasterCard({
+    this.api,
     required this.callback,
     super.key,
     required this.reference,
@@ -856,11 +915,14 @@ class IpayVisaMasterCard extends ConsumerStatefulWidget {
   });
 
   @override
-  ConsumerState<IpayVisaMasterCard> createState() => _IpayVisaMasterCardState();
+  State<IpayVisaMasterCard> createState() => _IpayVisaMasterCardState();
 }
 
-class _IpayVisaMasterCardState extends ConsumerState<IpayVisaMasterCard> {
+class _IpayVisaMasterCardState extends State<IpayVisaMasterCard> {
+  late final IpayApi _api = widget.api ?? IpayApi();
   late WebViewController _controller;
+  bool _checking = false;
+  bool _done = false;
   late final Payment _payment = Payment(
     timeOut: widget.payment.timeOut,
     targetEnvironment: widget.payment.targetEnvironment,
@@ -877,22 +939,23 @@ class _IpayVisaMasterCardState extends ConsumerState<IpayVisaMasterCard> {
           ..setNavigationDelegate(
             NavigationDelegate(
               onPageFinished: (data) async {
-                if (!mounted) return;
+                if (!mounted || _checking || _done) return;
                 if (data.startsWith(
                   'https://i-pay.money/api/sdk/v1/emv_challenges?reference=${widget.reference}',
                 )) {
-                  final status = await _checkStatus(_payment, ref, context);
+                  setState(() => _checking = true);
+                  final status = await _checkStatus(
+                    _payment,
+                    _api,
+                    () => mounted,
+                  );
                   if (!mounted) return;
-                  if (status == TransactionStatus.succeeded) {
-                    widget.callback(
-                      json.encode({
-                        "status": "success",
-                        "reference": widget.reference,
-                        "public_reference": widget.publicReference,
-                      }),
-                    );
-                    Navigator.pop(context);
-                  }
+                  // Every outcome is reported, not only a success.
+                  _finish(switch (status) {
+                    TransactionStatus.succeeded => 'success',
+                    TransactionStatus.timeout => 'timeout',
+                    _ => 'failed',
+                  });
                 }
               },
             ),
@@ -901,31 +964,74 @@ class _IpayVisaMasterCardState extends ConsumerState<IpayVisaMasterCard> {
     super.initState();
   }
 
+  void _finish(String status) {
+    if (_done) return;
+    _done = true;
+    widget.callback(
+      ipayCallbackResult(
+        status,
+        transactionId: widget.payment.transactionId,
+        reference: widget.reference,
+        publicReference: widget.publicReference,
+      ),
+    );
+    Navigator.pop(context);
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(child: WebViewWidget(controller: _controller)),
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && mounted) _finish('failed');
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          backgroundColor: Colors.white,
+          elevation: 0,
+          automaticallyImplyLeading: false,
+          actions: [
+            IconButton(
+              tooltip: 'Fermer',
+              icon: const Icon(Icons.close),
+              onPressed: () => _finish('failed'),
+            ),
+          ],
+        ),
+        body: SafeArea(
+          child: Stack(
+            children: [
+              WebViewWidget(controller: _controller),
+              if (_checking)
+                const ColoredBox(
+                  color: Colors.white70,
+                  child: Center(
+                    child: CircularProgressIndicator(color: primaryColor),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
 
 Future<TransactionStatus> _checkStatus(
   Payment payment,
-  WidgetRef ref,
-  BuildContext context,
+  IpayApi api,
+  bool Function() isActive,
 ) async {
   TransactionStatus status = TransactionStatus.pending;
   int timer = 0;
   int consecutiveRetries = 0;
   await Future.delayed(const Duration(milliseconds: 100));
   await Future.doWhile(() async {
-    if (!context.mounted) return false;
+    if (!isActive()) return false;
     await Future.delayed(const Duration(milliseconds: 800));
-    if (!context.mounted) return false;
+    if (!isActive()) return false;
     timer++;
-    if (kDebugMode) {
-      logger('_checkStatus timer : $timer');
-    }
+    logger('_checkStatus timer : $timer');
 
     if (timer >= (payment.timeOut ?? 60)) {
       status = TransactionStatus.timeout;
@@ -933,23 +1039,17 @@ Future<TransactionStatus> _checkStatus(
     }
 
     try {
-      final result = await ref.read(
-        paymentEnquiryProvider(payment: payment).future,
-      );
-
-      final value = jsonDecode(result);
-
-      if (kDebugMode) {
-        logger('_checkStatus status : ${value['status']}');
-      }
-      status = getTransactionStatusEnum(value['status']!.toLowerCase());
+      final value = await api.paymentEnquiry(payment);
+      logger('_checkStatus status : ${value['status']}');
+      status = getTransactionStatusEnum(value['status']?.toString());
       consecutiveRetries = 0;
 
       if (status != TransactionStatus.pending &&
           status != TransactionStatus.initiated) {
         return false;
       }
-    } catch (_) {
+    } catch (error) {
+      logger('_checkStatus error : $error');
       consecutiveRetries++;
       if (consecutiveRetries >= 3) {
         status = TransactionStatus.connectionError;
@@ -993,6 +1093,7 @@ Widget _noConnectionWidgetPlus(
   BuildContext context,
   Object error,
   void Function()? onPressed,
+  void Function() onGiveUp,
 ) {
   return Scaffold(
     body: Column(
@@ -1045,9 +1146,7 @@ Widget _noConnectionWidgetPlus(
                   elevation: 3,
                   shadowColor: primaryColor.withValues(alpha: 0.3),
                 ),
-                onPressed: () {
-                  Navigator.pop(context);
-                },
+                onPressed: onGiveUp,
                 child: const Text(
                   'Retour',
                   style: TextStyle(color: Colors.white),

@@ -1,23 +1,55 @@
+import 'dart:convert';
 import 'dart:developer';
+import 'dart:math' show Random;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:ipay_money_flutter_sdk/src/models/payment.dart';
 
-String convertEnumToString(dynamic o) =>
-    o.toString().split('.')[1].toLowerCase();
+String convertEnumToString(Enum o) => o.name.toLowerCase();
 
-TransactionStatus getTransactionStatusEnum(String transactionStatus) {
-  switch (transactionStatus) {
-    case "failed":
-      return TransactionStatus.failed;
+/// Maps an i-pay.money payment status. Only `succeeded` is a success: any
+/// other or new status counts as a failure, never as a paid order.
+TransactionStatus getTransactionStatusEnum(String? transactionStatus) {
+  switch (transactionStatus?.toLowerCase()) {
+    case "succeeded":
+      return TransactionStatus.succeeded;
     case "pending":
       return TransactionStatus.pending;
     case "initiated":
       return TransactionStatus.initiated;
     default:
-      return TransactionStatus.succeeded;
+      return TransactionStatus.failed;
   }
 }
+
+const _idAlphabet =
+    'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+
+/// A transaction id made once per payment, before the first attempt.
+String generateTransactionId(String prefix, {Random? random}) {
+  final rng = random ?? Random.secure();
+  final suffix =
+      List.generate(
+        20,
+        (_) => _idAlphabet[rng.nextInt(_idAlphabet.length)],
+      ).join();
+  return '$prefix-$suffix';
+}
+
+/// The JSON string given to the integrator's callback. The references are
+/// always included when known, so the payment can be checked server side
+/// whatever the outcome.
+String ipayCallbackResult(
+  String status, {
+  String? transactionId,
+  String? reference,
+  String? publicReference,
+}) => json.encode({
+  "status": status,
+  if (transactionId != null) "transaction_id": transactionId,
+  if (reference != null) "reference": reference,
+  if (publicReference != null) "public_reference": publicReference,
+});
 
 void logger(String message) {
   if (kDebugMode) {
@@ -25,16 +57,7 @@ void logger(String message) {
   }
 }
 
-const zamani2FirstNumbersList = [
-  "90",
-  "82",
-  "70",
-  "80",
-  "81",
-  "90",
-  "91",
-  "92"
-];
+const zamani2FirstNumbersList = ["90", "82", "70", "80", "81", "91", "92"];
 
 const primaryColor = Color(0xFFbbcb42);
 const ipayLogoBase64 =
