@@ -24,10 +24,7 @@ class IpayAssets {
     zamaniCash,
   ];
 
-  static const List<String> bankCardAssets = [
-    visa,
-    mastercard,
-  ];
+  static const List<String> bankCardAssets = [visa, mastercard];
 
   static const List<String> alizzaAssets = [alizza];
   static const List<String> boaAssets = [boa];
@@ -58,15 +55,15 @@ class IpayAssets {
       case PaymentType.mobile:
         return 'Mobile Money';
       case PaymentType.card:
-        return 'Carte Bancaire';
+        return 'Carte bancaire';
       case PaymentType.alizza:
-        return 'AlIzza money';
+        return 'AlIzza Money';
       case PaymentType.boa:
         return 'BOA';
       case PaymentType.amanata:
         return 'AmanaTa';
       case PaymentType.myNita:
-        return 'Paiement En Ligne Nita';
+        return 'Nita en ligne';
     }
   }
 }

@@ -5,24 +5,20 @@ homepage: https://i-pay.money
 repository: https://github.com/kodjomoustapha/ipaymoney-sdk-flutter
 
 environment:
-  sdk: ^3.7.0
-  flutter: ">=3.10.0"
+  sdk: ^3.13.0
+  flutter: ">=3.47.0"
 
 dependencies:
   flutter:
     sdk: flutter
-  http: ^1.6.0
-  random_string: ^2.3.1
-  flutter_riverpod: ^3.3.1
-  webview_flutter: ^4.13.1
-  riverpod_annotation: ^4.0.2
+  http: ^1.7.0
+  material_ui: ^1.14.0
+  webview_flutter: ^4.14.1
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
-  build_runner: ^2.4.12
-  riverpod_generator: ^4.0.3
 
 flutter:
   assets:

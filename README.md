@@ -310,11 +310,21 @@ The callback function receives a JSON string with the following structure:
 
 ```json
 {
-  "status": "success", // or "failed"
-  "reference": "transaction-reference",
+  "status": "success", // "failed" or "timeout"
+  "transaction_id": "myapp-…", // always: the id sent to i-pay.money
+  "reference": "transaction-reference", // once i-pay.money created the payment
   "public_reference": "public-reference" // for some payment types
 }
 ```
+
+`transaction_id` and `reference` come with every status, failures and
+timeouts included: a payment that timed out in the app can still settle
+later. Treat the callback as a hint for the UI and confirm the payment from
+your server before delivering an order.
+
+The SDK sends each request once. When the user taps "Réessayer", the same
+`transaction_id` is sent again, so a retry never starts a second payment
+with a new id.
 
 ## License
 
