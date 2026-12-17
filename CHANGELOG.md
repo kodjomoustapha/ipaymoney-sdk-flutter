@@ -1,4 +1,7 @@
 ## Unreleased
+- Redesign every view on one style (`IpayStyle`): the loading and error steps now use the same sheet (or card dialog) as the payment status, the form loses its nested card, and all main buttons share one look, with dark text on the lime for contrast. Labels are harmonised ("Carte bancaire", "Nita en ligne", "Payer 1 500 FCFA"), the success screen falls back to the reference when there is no public one, the CVV is hidden, and the card fields offer autofill.
+- Migrate to `package:material_ui` (Flutter 3.47 moved the Material library out of `package:flutter`). The SDK now needs Dart 3.13 and Flutter 3.47 or later.
+- Update `http` to ^1.7.0 and `webview_flutter` to ^4.14.1.
 - Remove Riverpod (and `random_string`, `build_runner`, `riverpod_generator`): the SDK no longer imposes a Riverpod version on host apps. `IpayConsumer` and `IpayVisaMasterCard` are now plain `StatefulWidget`s.
 - Fix: a failed payment request was retried automatically (up to 10 times, Riverpod 3 default), each time with a new transaction id. Each request is now sent once, and "Réessayer" reuses the same `transaction_id`.
 - Fix: an unknown payment status (`cancelled`, `expired`, …) was reported as a success. Only `succeeded` is a success now.

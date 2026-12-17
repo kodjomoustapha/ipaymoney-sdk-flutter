@@ -1,11 +1,12 @@
 import 'dart:async';
-import 'dart:convert';
-import 'package:flutter/material.dart';
+
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:ipay_money_flutter_sdk/ipay_money_flutter_sdk.dart';
 import 'package:ipay_money_flutter_sdk/src/utils/formaters.dart';
 import 'package:ipay_money_flutter_sdk/src/utils/utils.dart';
 import 'package:ipay_money_flutter_sdk/src/utils/validators.dart';
+import 'package:ipay_money_flutter_sdk/src/widgets/ipay_ui.dart';
 import 'package:ipay_money_flutter_sdk/src/widgets/payment_option_widget.dart';
 import 'package:ipay_money_flutter_sdk/src/widgets/payment_type_info_widget.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -210,6 +211,34 @@ class _IpayPaymentFlowState extends State<IpayPaymentFlow> {
     }
   }
 
+  Widget _errorView(Object error) {
+    if (error is IpayPaymentException) {
+      final apiMessage = error.message == 'Erreur inconnue'
+          ? null
+          : error.message;
+      return IpayStatusView(
+        icon: Icons.error_outline_rounded,
+        color: IpayStyle.error,
+        title: 'Paiement impossible',
+        message:
+            apiMessage ??
+            'Une erreur est survenue. Veuillez réessayer plus tard.',
+        primaryLabel: 'Fermer',
+        onPrimary: _giveUp,
+      );
+    }
+    return IpayStatusView(
+      icon: Icons.wifi_off_rounded,
+      color: IpayStyle.warning,
+      title: 'Connexion instable',
+      message: 'Vérifiez votre connexion internet et réessayez.',
+      primaryLabel: 'Réessayer',
+      onPrimary: _start,
+      secondaryLabel: 'Annuler',
+      onSecondary: _giveUp,
+    );
+  }
+
   void _giveUp() {
     widget.callback(
       ipayCallbackResult(
@@ -225,17 +254,19 @@ class _IpayPaymentFlowState extends State<IpayPaymentFlow> {
   @override
   Widget build(BuildContext context) {
     final error = _error;
-    if (error != null) {
-      return _noConnectionWidgetPlus(context, error, _start, _giveUp);
-    }
     final initiated = _initiated;
     final waitingFor3ds =
         _isCard && initiated?['state'] == 'AWAIT_3DS' && _challengeUrl == null;
-    if (initiated == null || waitingFor3ds) {
-      return Column(
-        mainAxisAlignment:
-            _isCard ? MainAxisAlignment.center : MainAxisAlignment.start,
-        children: const [CircularProgressIndicator(color: primaryColor)],
+    if (error != null || initiated == null || waitingFor3ds) {
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && mounted) _giveUp();
+        },
+        child: IpaySurface(
+          dialog: _isCard,
+          child: error != null ? _errorView(error) : const _StartingView(),
+        ),
       );
     }
     final reference = '${initiated['reference']}';
@@ -374,45 +405,9 @@ class _IpayConsumerState extends State<IpayConsumer>
           _finish('failed');
         }
       },
-      child: Container(
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.only(
-            topLeft: Radius.circular(24),
-            topRight: Radius.circular(24),
-          ),
-        ),
-        width: double.infinity,
-        child: SafeArea(
-          top: false,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // Drag handle
-              Padding(
-                padding: const EdgeInsets.only(top: 12, bottom: 8),
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: Colors.grey.shade300,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 24),
-                  child: _buildContent(),
-                ),
-              ),
-              const Padding(
-                padding: EdgeInsets.only(bottom: 12),
-                child: IpayCertificationFlag(),
-              ),
-            ],
-          ),
-        ),
+      child: IpaySurface(
+        dialog: widget.payment.paymentType == PaymentType.card,
+        child: _buildContent(),
       ),
     );
   }
@@ -434,41 +429,16 @@ class _IpayConsumerState extends State<IpayConsumer>
   }
 
   Widget _buildSuccessView() {
+    final reference = widget.publicReference.isNotEmpty
+        ? widget.publicReference
+        : widget.reference;
     return ScaleTransition(
       scale: _scaleAnimation,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Container(
-            width: 80,
-            height: 80,
-            decoration: BoxDecoration(
-              color: primaryColor.withValues(alpha: 0.1),
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(
-              Icons.check_circle_rounded,
-              color: primaryColor,
-              size: 50,
-            ),
-          ),
-          const SizedBox(height: 24),
-          Text(
-            widget.paymentSucceededMsg ?? 'Paiement effectué avec succès',
-            style: const TextStyle(
-              color: Color(0xFF1A1A2E),
-              fontWeight: FontWeight.w600,
-              fontSize: 20,
-            ),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Réf: ${widget.publicReference}',
-            style: TextStyle(color: Colors.grey.shade600, fontSize: 14),
-            textAlign: TextAlign.center,
-          ),
-        ],
+      child: IpayStatusView(
+        icon: Icons.check_rounded,
+        color: primaryDarkColor,
+        title: widget.paymentSucceededMsg ?? 'Paiement effectué avec succès',
+        message: 'Référence : $reference',
       ),
     );
   }
@@ -476,59 +446,13 @@ class _IpayConsumerState extends State<IpayConsumer>
   Widget _buildFailedView() {
     return ScaleTransition(
       scale: _scaleAnimation,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Container(
-            width: 80,
-            height: 80,
-            decoration: BoxDecoration(
-              color: Colors.red.withValues(alpha: 0.1),
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(Icons.close_rounded, color: Colors.red, size: 50),
-          ),
-          const SizedBox(height: 24),
-          Text(
-            widget.paymentFailedMsg ?? 'La transaction a échoué',
-            style: const TextStyle(
-              color: Color(0xFF1A1A2E),
-              fontWeight: FontWeight.w600,
-              fontSize: 20,
-            ),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Veuillez reprendre le paiement',
-            style: TextStyle(color: Colors.grey.shade600, fontSize: 14),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 32),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: primaryColor,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                elevation: 0,
-              ),
-              onPressed: () {
-                if (mounted) {
-                  _finish('failed');
-                }
-              },
-              child: const Text(
-                'Fermer',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-              ),
-            ),
-          ),
-        ],
+      child: IpayStatusView(
+        icon: Icons.close_rounded,
+        color: IpayStyle.error,
+        title: widget.paymentFailedMsg ?? 'La transaction a échoué',
+        message: 'Aucun montant n\'a été confirmé. Vous pouvez reprendre le paiement.',
+        primaryLabel: 'Fermer',
+        onPrimary: () => _finish('failed'),
       ),
     );
   }
@@ -536,145 +460,36 @@ class _IpayConsumerState extends State<IpayConsumer>
   Widget _buildTimeoutView() {
     return ScaleTransition(
       scale: _scaleAnimation,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Container(
-            width: 80,
-            height: 80,
-            decoration: BoxDecoration(
-              color: Colors.amber.withValues(alpha: 0.1),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              widget.paymentTimeoutIcon ?? Icons.timer_off_rounded,
-              color: Colors.amber.shade700,
-              size: 44,
-            ),
-          ),
-          const SizedBox(height: 24),
-          Text(
+      child: IpayStatusView(
+        icon: widget.paymentTimeoutIcon ?? Icons.timer_off_rounded,
+        color: IpayStyle.warning,
+        title:
             widget.paymentTimeoutMsg ?? 'Le délai de la transaction a expiré',
-            style: const TextStyle(
-              color: Color(0xFF1A1A2E),
-              fontWeight: FontWeight.w600,
-              fontSize: 20,
-            ),
-            textAlign: TextAlign.center,
-          ),
-          if (widget.paymentTimeoutMsg == null) ...[
-            const SizedBox(height: 8),
-            Text(
-              'La transaction n\'a pas pu être confirmée dans le temps imparti.',
-              style: TextStyle(color: Colors.grey.shade600, fontSize: 14),
-              textAlign: TextAlign.center,
-            ),
-          ],
-          const SizedBox(height: 32),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: primaryColor,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                elevation: 0,
-              ),
-              onPressed: () {
-                if (mounted) {
-                  _finish('timeout');
-                }
-              },
-              child: const Text(
-                'Fermer',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-              ),
-            ),
-          ),
-        ],
+        message: widget.paymentTimeoutMsg == null
+            ? 'La transaction n\'a pas pu être confirmée dans le temps imparti.'
+            : null,
+        primaryLabel: 'Fermer',
+        onPrimary: () => _finish('timeout'),
       ),
     );
   }
 
   Widget _buildConnectionErrorView() {
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Container(
-          width: 80,
-          height: 80,
-          decoration: BoxDecoration(
-            color: Colors.orange.withValues(alpha: 0.1),
-            shape: BoxShape.circle,
-          ),
-          child: const Icon(
-            Icons.wifi_off_rounded,
-            color: Colors.orange,
-            size: 44,
-          ),
-        ),
-        const SizedBox(height: 24),
-        const Text(
-          'Connexion instable',
-          style: TextStyle(
-            color: Color(0xFF1A1A2E),
-            fontWeight: FontWeight.w600,
-            fontSize: 20,
-          ),
-          textAlign: TextAlign.center,
-        ),
-        const SizedBox(height: 8),
-        Text(
-          'Vérifiez votre connexion internet et réessayez.',
-          style: TextStyle(color: Colors.grey.shade600, fontSize: 14),
-          textAlign: TextAlign.center,
-        ),
-        const SizedBox(height: 32),
-        SizedBox(
-          width: double.infinity,
-          child: ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: primaryColor,
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-              elevation: 0,
-            ),
-            onPressed: () {
-              setState(() {
-                _transactionStatus = TransactionStatus.pending;
-              });
-              _animController.reset();
-              _init();
-            },
-            child: const Text(
-              'Réessayer',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        TextButton(
-          onPressed: () {
-            if (mounted) {
-              _finish('failed');
-            }
-          },
-          child: Text(
-            'Annuler',
-            style: TextStyle(
-              color: Colors.grey.shade600,
-              fontSize: 14,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ),
-      ],
+    return IpayStatusView(
+      icon: Icons.wifi_off_rounded,
+      color: IpayStyle.warning,
+      title: 'Connexion instable',
+      message: 'Vérifiez votre connexion internet et réessayez.',
+      primaryLabel: 'Réessayer',
+      onPrimary: () {
+        setState(() {
+          _transactionStatus = TransactionStatus.pending;
+        });
+        _animController.reset();
+        _init();
+      },
+      secondaryLabel: 'Annuler',
+      onSecondary: () => _finish('failed'),
     );
   }
 
@@ -693,14 +508,13 @@ class _IpayConsumerState extends State<IpayConsumer>
           ),
         ),
         const SizedBox(height: 28),
-        const Text(
-          'Transaction en cours',
-          style: TextStyle(
-            fontWeight: FontWeight.w600,
-            fontSize: 20,
-            color: Color(0xFF1A1A2E),
+        Semantics(
+          header: true,
+          child: const Text(
+            'Transaction en cours',
+            style: IpayStyle.title,
+            textAlign: TextAlign.center,
           ),
-          textAlign: TextAlign.center,
         ),
         const SizedBox(height: 16),
         // Payment type specific instructions
@@ -721,7 +535,7 @@ class _IpayConsumerState extends State<IpayConsumer>
                 Text(
                   'Code de référence',
                   style: TextStyle(
-                    color: Colors.grey.shade600,
+                    color: IpayStyle.muted,
                     fontSize: 12,
                     fontWeight: FontWeight.w500,
                   ),
@@ -733,7 +547,7 @@ class _IpayConsumerState extends State<IpayConsumer>
                     fontWeight: FontWeight.w700,
                     fontSize: 24,
                     letterSpacing: 1.5,
-                    color: Color(0xFF1A1A2E),
+                    color: IpayStyle.ink,
                   ),
                   textAlign: TextAlign.center,
                 ),
@@ -757,7 +571,7 @@ class _IpayConsumerState extends State<IpayConsumer>
                 Text(
                   'Référence',
                   style: TextStyle(
-                    color: Colors.grey.shade600,
+                    color: IpayStyle.muted,
                     fontSize: 12,
                     fontWeight: FontWeight.w500,
                   ),
@@ -769,11 +583,12 @@ class _IpayConsumerState extends State<IpayConsumer>
                     fontWeight: FontWeight.w700,
                     fontSize: 22,
                     letterSpacing: 1,
-                    color: Color(0xFF1A1A2E),
+                    color: IpayStyle.ink,
                   ),
                   textAlign: TextAlign.center,
                 ),
                 IconButton(
+                  tooltip: 'Copier la référence',
                   icon: const Icon(Icons.copy, size: 20),
                   onPressed: () {
                     Clipboard.setData(ClipboardData(text: widget.nitaCode!));
@@ -798,8 +613,8 @@ class _IpayConsumerState extends State<IpayConsumer>
   }
 
   Widget _buildPaymentInstructions() {
-    final textStyle = TextStyle(
-      color: Colors.grey.shade700,
+    const textStyle = TextStyle(
+      color: IpayStyle.muted,
       fontSize: 15,
       height: 1.5,
     );
@@ -932,35 +747,30 @@ class _IpayVisaMasterCardState extends State<IpayVisaMasterCard> {
   );
   @override
   void initState() {
-    _controller =
-        WebViewController()
-          ..setJavaScriptMode(JavaScriptMode.unrestricted)
-          ..setBackgroundColor(const Color(0x00000000))
-          ..setNavigationDelegate(
-            NavigationDelegate(
-              onPageFinished: (data) async {
-                if (!mounted || _checking || _done) return;
-                if (data.startsWith(
-                  'https://i-pay.money/api/sdk/v1/emv_challenges?reference=${widget.reference}',
-                )) {
-                  setState(() => _checking = true);
-                  final status = await _checkStatus(
-                    _payment,
-                    _api,
-                    () => mounted,
-                  );
-                  if (!mounted) return;
-                  // Every outcome is reported, not only a success.
-                  _finish(switch (status) {
-                    TransactionStatus.succeeded => 'success',
-                    TransactionStatus.timeout => 'timeout',
-                    _ => 'failed',
-                  });
-                }
-              },
-            ),
-          )
-          ..loadRequest(Uri.parse(widget.url));
+    _controller = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(const Color(0x00000000))
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onPageFinished: (data) async {
+            if (!mounted || _checking || _done) return;
+            if (data.startsWith(
+              'https://i-pay.money/api/sdk/v1/emv_challenges?reference=${widget.reference}',
+            )) {
+              setState(() => _checking = true);
+              final status = await _checkStatus(_payment, _api, () => mounted);
+              if (!mounted) return;
+              // Every outcome is reported, not only a success.
+              _finish(switch (status) {
+                TransactionStatus.succeeded => 'success',
+                TransactionStatus.timeout => 'timeout',
+                _ => 'failed',
+              });
+            }
+          },
+        ),
+      )
+      ..loadRequest(Uri.parse(widget.url));
     super.initState();
   }
 
@@ -986,10 +796,17 @@ class _IpayVisaMasterCardState extends State<IpayVisaMasterCard> {
         if (!didPop && mounted) _finish('failed');
       },
       child: Scaffold(
+        backgroundColor: Colors.white,
         appBar: AppBar(
           backgroundColor: Colors.white,
+          surfaceTintColor: Colors.transparent,
+          foregroundColor: IpayStyle.ink,
           elevation: 0,
           automaticallyImplyLeading: false,
+          title: const Text(
+            'Vérification 3-D Secure',
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+          ),
           actions: [
             IconButton(
               tooltip: 'Fermer',
@@ -1061,121 +878,37 @@ Future<TransactionStatus> _checkStatus(
   return status;
 }
 
-Widget _noConnectionWidget({String? message}) {
-  return Column(
-    children: [
-      Text(
-        message ??
-            'Connexion internet non disponible ou instable veuillez réessayer.',
-        style: const TextStyle(
-          color: Colors.red,
-          fontWeight: FontWeight.bold,
-          fontSize: 20,
-        ),
-        textAlign: TextAlign.center,
-      ),
-
-      Padding(
-        padding: EdgeInsets.all(8.0),
-        child: Icon(
-          message == null
-              ? Icons.signal_cellular_connected_no_internet_4_bar
-              : Icons.error,
-          color: Colors.red,
-          size: 50,
-        ),
-      ),
-    ],
-  );
-}
-
-Widget _noConnectionWidgetPlus(
-  BuildContext context,
-  Object error,
-  void Function()? onPressed,
-  void Function() onGiveUp,
-) {
-  return Scaffold(
-    body: Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        if (error is IpayPaymentException) ...[
-          _noConnectionWidget(
-            message: 'Une erreur est survenue veuillez réessayer.',
-          ),
-        ] else
-          _noConnectionWidget(),
-
-        Padding(
-          padding: const EdgeInsets.all(8.0),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              if (error is! IpayPaymentException)
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: primaryColor,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(
-                      vertical: 14,
-                      horizontal: 30,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    elevation: 3,
-                    shadowColor: primaryColor.withValues(alpha: 0.3),
-                  ),
-                  onPressed: onPressed,
-                  child: const Text(
-                    'Réessayer',
-                    style: TextStyle(color: Colors.white),
-                  ),
-                ),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.blue,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(
-                    vertical: 14,
-                    horizontal: 30,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  elevation: 3,
-                  shadowColor: primaryColor.withValues(alpha: 0.3),
-                ),
-                onPressed: onGiveUp,
-                child: const Text(
-                  'Retour',
-                  style: TextStyle(color: Colors.white),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    ),
-  );
-}
-
-class IpayCertificationFlag extends StatelessWidget {
-  const IpayCertificationFlag({super.key});
+/// Shown while the payment is being created.
+class _StartingView extends StatelessWidget {
+  const _StartingView();
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.all(8.0),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          const Text("Paiement sécurisé par", style: TextStyle(fontSize: 9)),
-          const SizedBox(width: 10),
-          Image.memory(base64Decode(ipayLogoBase64), height: 23),
-          const SizedBox(width: 4),
-          const Icon(Icons.lock, color: primaryColor, size: 15),
-          Image.memory(base64Decode(pcidssLogoBase64), height: 23),
+          SizedBox(
+            width: 64,
+            height: 64,
+            child: CircularProgressIndicator(
+              strokeWidth: 3,
+              color: primaryColor,
+              backgroundColor: primaryColor.withValues(alpha: 0.15),
+            ),
+          ),
+          const SizedBox(height: 28),
+          const Text(
+            'Initialisation du paiement',
+            style: IpayStyle.title,
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Veuillez patienter quelques secondes.',
+            style: IpayStyle.body,
+            textAlign: TextAlign.center,
+          ),
         ],
       ),
     );
@@ -1287,42 +1020,20 @@ class _IpayPaymentsWidgetState extends State<IpayPaymentsWidget>
   late Animation<Offset> _slideAnimation;
   List<Widget> _listWidget() {
     return [
-      if (widget.showMobileMoneyProvider)
-        PaymentOptionWidget(
-          assets: IpayAssets.mobileMoneyAssets,
-          label: "Mobile Money",
-          onTap: () => _selectPaymentType(PaymentType.mobile),
-        ),
-      if (widget.showCardProvider)
-        PaymentOptionWidget(
-          assets: IpayAssets.bankCardAssets,
-          label: "Carte Bancaire",
-          onTap: () => _selectPaymentType(PaymentType.card),
-        ),
-      if (widget.showAlIzzaProvider)
-        PaymentOptionWidget(
-          assets: IpayAssets.alizzaAssets,
-          label: "AlIzza money",
-          onTap: () => _selectPaymentType(PaymentType.alizza),
-        ),
-      if (widget.showBoaProvider)
-        PaymentOptionWidget(
-          assets: IpayAssets.boaAssets,
-          label: "Boa",
-          onTap: () => _selectPaymentType(PaymentType.boa),
-        ),
-      if (widget.showAmanaTaProvider)
-        PaymentOptionWidget(
-          assets: IpayAssets.amanataAssets,
-          label: "AmanaTa",
-          onTap: () => _selectPaymentType(PaymentType.amanata),
-        ),
-      if (widget.showNitaOnlineProvider)
-        PaymentOptionWidget(
-          assets: IpayAssets.mynitaAssets,
-          label: "Paiement En Ligne Nita",
-          onTap: () => _selectPaymentType(PaymentType.myNita),
-        ),
+      for (final (type, shown) in [
+        (PaymentType.mobile, widget.showMobileMoneyProvider),
+        (PaymentType.card, widget.showCardProvider),
+        (PaymentType.alizza, widget.showAlIzzaProvider),
+        (PaymentType.boa, widget.showBoaProvider),
+        (PaymentType.amanata, widget.showAmanaTaProvider),
+        (PaymentType.myNita, widget.showNitaOnlineProvider),
+      ])
+        if (shown)
+          PaymentOptionWidget(
+            assets: IpayAssets.getAssetsByPaymentType(type),
+            label: IpayAssets.getPaymentTypeLabel(type),
+            onTap: () => _selectPaymentType(type),
+          ),
     ];
   }
 
@@ -1336,12 +1047,10 @@ class _IpayPaymentsWidgetState extends State<IpayPaymentsWidget>
     _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
       CurvedAnimation(parent: _animationController, curve: Curves.easeInOut),
     );
-    _slideAnimation = Tween<Offset>(
-      begin: const Offset(0, 0.3),
-      end: Offset.zero,
-    ).animate(
-      CurvedAnimation(parent: _animationController, curve: Curves.easeOut),
-    );
+    _slideAnimation =
+        Tween<Offset>(begin: const Offset(0, 0.3), end: Offset.zero).animate(
+          CurvedAnimation(parent: _animationController, curve: Curves.easeOut),
+        );
   }
 
   @override
@@ -1427,80 +1136,77 @@ class _IpayPaymentsWidgetState extends State<IpayPaymentsWidget>
 
   @override
   Widget build(BuildContext context) {
+    final options = _listWidget();
     return Scaffold(
-      backgroundColor: Colors.grey.shade100,
-      body: Center(
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(10),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.grey.withValues(alpha: 0.2),
-                        spreadRadius: 2,
-                        blurRadius: 9,
-                        offset: const Offset(0, 3),
+      backgroundColor: IpayStyle.page,
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
+              child: Column(
+                children: [
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(
+                        IpayStyle.radiusSurface,
                       ),
-                    ],
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 20,
+                      boxShadow: [
+                        BoxShadow(
+                          color: IpayStyle.ink.withValues(alpha: 0.06),
+                          blurRadius: 24,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
                     ),
-                    child: Column(
-                      children: [
-                        if (!_showForm) ...[
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'Choisissez un mode de paiement',
-                                style: TextStyle(
-                                  fontSize: 25,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              GridView.builder(
-                                shrinkWrap: true,
-                                itemCount: _listWidget().length,
-                                gridDelegate:
-                                    const SliverGridDelegateWithFixedCrossAxisCount(
-                                      crossAxisCount: 2,
-                                      childAspectRatio: 1.7,
-                                      crossAxisSpacing: 15,
-                                    ),
-                                itemBuilder: (context, index) {
-                                  return _listWidget()[index];
-                                },
-                              ),
-                            ],
-                          ),
-                        ],
-                        if (_showForm) ...[
-                          const SizedBox(height: 20),
-                          SlideTransition(
+                    child: _showForm
+                        ? SlideTransition(
                             position: _slideAnimation,
                             child: FadeTransition(
                               opacity: _fadeAnimation,
                               child: _buildPaymentFormSection(),
                             ),
+                          )
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Semantics(
+                                header: true,
+                                child: const Text(
+                                  'Choisissez un moyen de paiement',
+                                  style: IpayStyle.title,
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+                              GridView.builder(
+                                shrinkWrap: true,
+                                physics: const NeverScrollableScrollPhysics(),
+                                itemCount: options.length,
+                                gridDelegate:
+                                    SliverGridDelegateWithFixedCrossAxisCount(
+                                      crossAxisCount: 2,
+                                      // Grows with the user's text size.
+                                      mainAxisExtent:
+                                          66 +
+                                          MediaQuery.textScalerOf(context)
+                                              .scale(20),
+                                      crossAxisSpacing: 12,
+                                      mainAxisSpacing: 12,
+                                    ),
+                                itemBuilder: (context, index) => options[index],
+                              ),
+                            ],
                           ),
-                        ],
-                      ],
-                    ),
                   ),
-                ),
+                  const SizedBox(height: 12),
+                  const IpayCertificationFlag(),
+                ],
               ),
-              const SizedBox(height: 5),
-              const IpayCertificationFlag(),
-            ],
+            ),
           ),
         ),
       ),
@@ -1508,24 +1214,13 @@ class _IpayPaymentsWidgetState extends State<IpayPaymentsWidget>
   }
 
   Widget _buildPaymentFormSection() {
-    return Container(
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        color: Colors.grey.shade50,
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.grey.withValues(alpha: 0.1),
-            blurRadius: 20,
-            offset: const Offset(0, 5),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          GestureDetector(
-            onTap: () {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () {
               _animationController.reverse().then((_) {
                 setState(() {
                   _showForm = false;
@@ -1534,136 +1229,145 @@ class _IpayPaymentsWidgetState extends State<IpayPaymentsWidget>
                 });
               });
             },
-            child: const Row(
-              children: [
-                Icon(Icons.arrow_back, size: 20),
-                SizedBox(width: 8),
-                Text(
-                  "Changer la methode de paiement",
-                  style: TextStyle(
-                    fontWeight: FontWeight.w400,
-                    color: Colors.black87,
-                  ),
-                ),
-              ],
+            style: TextButton.styleFrom(
+              foregroundColor: IpayStyle.muted,
+              minimumSize: const Size(0, 44),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(IpayStyle.radiusSmall),
+              ),
+            ),
+            icon: const Icon(Icons.arrow_back_rounded, size: 20),
+            label: const Text(
+              'Changer de moyen de paiement',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
             ),
           ),
-          const SizedBox(height: 24),
-          PaymentTypeInfoWidget(paymentType: _paymentType),
-          const SizedBox(height: 24),
+        ),
+        const SizedBox(height: 16),
+        PaymentTypeInfoWidget(paymentType: _paymentType),
+        const SizedBox(height: 24),
+        _customTextField(
+          controller: _mycontrollerName,
+          hintText: "Entrez votre nom complet",
+          label: "Nom et prénoms",
+          keyboardType: TextInputType.name,
+          fieldName: 'name',
+          autofillHints: const [AutofillHints.name],
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'[a-zA-ZÀ-ÿ\s]')),
+          ],
+        ),
+        if (widget.amount?.trim().isEmpty ?? true) ...[
+          const SizedBox(height: 16),
           _customTextField(
-            controller: _mycontrollerName,
-            hintText: "Entrez votre nom complet",
-            label: "Nom et Prénoms",
-            keyboardType: TextInputType.name,
-            fieldName: 'name',
-            inputFormatters: [
-              FilteringTextInputFormatter.allow(RegExp(r'[a-zA-ZÀ-ÿ\s]')),
+            controller: _mycontrollerAmount,
+            hintText: "Entrez le montant",
+            label: "Montant",
+            keyboardType: TextInputType.number,
+            fieldName: 'amount',
+            suffixText: "FCFA",
+            inputFormatters: [AmountFormatter()],
+          ),
+        ],
+        const SizedBox(height: 16),
+        _customTextField(
+          controller: _mycontrollerPhone,
+          hintText: "XX XX XX XX",
+          label: _paymentType == PaymentType.mobile
+              ? "Compte Mobile Money"
+              : _paymentType == PaymentType.amanata
+              ? "Compte AmanaTa"
+              : _paymentType == PaymentType.alizza
+              ? "Numéro AlIzza"
+              : _paymentType == PaymentType.boa
+              ? "Numéro BOA"
+              : "Numéro de téléphone",
+          keyboardType: TextInputType.phone,
+          fieldName: 'phone',
+          maxLength: 11,
+          autofillHints: const [AutofillHints.telephoneNumberNational],
+          inputFormatters: [PhoneNumberFormatter()],
+        ),
+        if (_paymentType == PaymentType.card) ...[
+          const SizedBox(height: 16),
+          _customTextField(
+            controller: _mycontrollerPan,
+            hintText: "0000 0000 0000 0000",
+            label: "Numéro de la carte",
+            keyboardType: TextInputType.number,
+            fieldName: 'cardNumber',
+            maxLength: 19,
+            autofillHints: const [AutofillHints.creditCardNumber],
+            inputFormatters: [CardNumberFormatter()],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _customTextField(
+                  controller: _mycontrollerExp,
+                  hintText: "MM/AA",
+                  label: "Expiration",
+                  keyboardType: TextInputType.number,
+                  fieldName: 'expiryDate',
+                  maxLength: 5,
+                  autofillHints: const [AutofillHints.creditCardExpirationDate],
+                  inputFormatters: [ExpiryDateFormatter()],
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _customTextField(
+                  controller: _mycontrollerCvv,
+                  hintText: "123",
+                  label: "CVV",
+                  keyboardType: TextInputType.number,
+                  fieldName: 'cvv',
+                  maxLength: 3,
+                  obscureText: true,
+                  autofillHints: const [AutofillHints.creditCardSecurityCode],
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                ),
+              ),
             ],
           ),
-          if (widget.amount?.trim().isEmpty ?? true) ...[
-            const SizedBox(height: 16),
-            _customTextField(
-              controller: _mycontrollerAmount,
-              hintText: "Entrez le montant",
-              label: "Montant",
-              keyboardType: TextInputType.number,
-              fieldName: 'amount',
-              suffixText: "FCFA",
-              inputFormatters: [AmountFormatter()],
+        ],
+        if (_errorText != null) ...[
+          const SizedBox(height: 20),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: IpayStyle.error.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(IpayStyle.radiusSmall),
+              border: Border.all(color: IpayStyle.error.withValues(alpha: 0.3)),
             ),
-          ],
-          const SizedBox(height: 16),
-          _customTextField(
-            controller: _mycontrollerPhone,
-            hintText: "XX XX XX XX",
-            label:
-                _paymentType == PaymentType.mobile
-                    ? "Compte Mobile Money"
-                    : _paymentType == PaymentType.amanata
-                    ? "Compte Amanata"
-                    : _paymentType == PaymentType.alizza
-                    ? "Numéro AlIzza"
-                    : _paymentType == PaymentType.boa
-                    ? "Numéro BOA"
-                    : "Numéro de téléphone",
-            keyboardType: TextInputType.phone,
-            fieldName: 'phone',
-            maxLength: 11,
-            inputFormatters: [PhoneNumberFormatter()],
-          ),
-          const SizedBox(height: 16),
-          if (_paymentType == PaymentType.card) ...[
-            _customTextField(
-              controller: _mycontrollerPan,
-              hintText: "0000 0000 0000 0000",
-              label: "Numéro de la carte",
-              keyboardType: TextInputType.number,
-              fieldName: 'cardNumber',
-              maxLength: 19,
-              inputFormatters: [CardNumberFormatter()],
-            ),
-            const SizedBox(height: 16),
-            Row(
+            child: Row(
               children: [
-                Expanded(
-                  child: _customTextField(
-                    controller: _mycontrollerExp,
-                    hintText: "MM/AA",
-                    label: "Expiration",
-                    keyboardType: TextInputType.number,
-                    fieldName: 'expiryDate',
-                    maxLength: 5,
-                    inputFormatters: [ExpiryDateFormatter()],
-                  ),
+                const Icon(
+                  Icons.error_outline_rounded,
+                  color: IpayStyle.error,
+                  size: 20,
                 ),
-                const SizedBox(width: 16),
+                const SizedBox(width: 8),
                 Expanded(
-                  child: _customTextField(
-                    controller: _mycontrollerCvv,
-                    hintText: "123",
-                    label: "CVV",
-                    keyboardType: TextInputType.number,
-                    fieldName: 'cvv',
-                    maxLength: 3,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  child: Text(
+                    _errorText!,
+                    style: const TextStyle(
+                      color: IpayStyle.error,
+                      fontWeight: FontWeight.w500,
+                      fontSize: 14,
+                    ),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 16),
-          ],
-          if (_errorText != null) ...[
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Colors.red.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: Colors.red.withValues(alpha: 0.3)),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.error_outline, color: Colors.red, size: 20),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      _errorText!,
-                      style: const TextStyle(
-                        color: Colors.red,
-                        fontWeight: FontWeight.w500,
-                        fontSize: 14,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-          const SizedBox(height: 24),
-          _buildSubmitButton(),
+          ),
         ],
-      ),
+        const SizedBox(height: 24),
+        _buildSubmitButton(),
+      ],
     );
   }
 
@@ -1677,8 +1381,15 @@ class _IpayPaymentsWidgetState extends State<IpayPaymentsWidget>
     int? maxLength,
     Widget? prefixWidget,
     String? suffixText,
+    bool obscureText = false,
+    Iterable<String>? autofillHints,
   }) {
-    final hasError = _fieldErrors[fieldName] != null;
+    final error = _fieldErrors[fieldName];
+    OutlineInputBorder border(Color color, [double width = 1]) =>
+        OutlineInputBorder(
+          borderRadius: BorderRadius.circular(IpayStyle.radiusSmall),
+          borderSide: BorderSide(color: color, width: width),
+        );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1688,60 +1399,68 @@ class _IpayPaymentsWidgetState extends State<IpayPaymentsWidget>
           style: TextStyle(
             fontSize: 14,
             fontWeight: FontWeight.w600,
-            color: hasError ? Colors.red : Colors.black87,
+            color: error != null ? IpayStyle.error : IpayStyle.ink,
           ),
         ),
-        const SizedBox(height: 5),
-        Container(
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color:
-                  hasError
-                      ? Colors.red.withValues(alpha: 0.5)
-                      : Colors.grey.withValues(alpha: 0.2),
-            ),
+        const SizedBox(height: 6),
+        TextFormField(
+          controller: controller,
+          keyboardType: keyboardType,
+          inputFormatters: inputFormatters,
+          maxLength: maxLength,
+          obscureText: obscureText,
+          autofillHints: autofillHints,
+          enableSuggestions: !obscureText,
+          autocorrect: false,
+          onChanged: (value) {
+            setState(() => _errorText = null);
+            _validateField(fieldName, value);
+          },
+          style: const TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w500,
+            color: IpayStyle.ink,
           ),
-          child: TextFormField(
-            controller: controller,
-            keyboardType: keyboardType,
-            inputFormatters: inputFormatters,
-            maxLength: maxLength,
-            onChanged: (value) {
-              setState(() => _errorText = null);
-              _validateField(fieldName, value);
-            },
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: hintText,
-              hintStyle: TextStyle(
-                color: Colors.grey[400],
-                fontWeight: FontWeight.w400,
-              ),
-              prefixIcon: prefixWidget,
-              suffixText: suffixText,
-              suffixStyle: const TextStyle(
-                color: primaryColor,
-                fontWeight: FontWeight.w600,
-                fontSize: 14,
-              ),
-              border: InputBorder.none,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 10,
-                vertical: 8,
-              ),
-              counterText: "",
+          cursorColor: IpayStyle.ink,
+          decoration: InputDecoration(
+            isDense: true,
+            filled: true,
+            fillColor: Colors.white,
+            hintText: hintText,
+            hintStyle: const TextStyle(
+              color: Color(0xFF9A9AA3),
+              fontWeight: FontWeight.w400,
             ),
+            prefixIcon: prefixWidget,
+            suffixText: suffixText,
+            suffixStyle: const TextStyle(
+              color: IpayStyle.muted,
+              fontWeight: FontWeight.w600,
+              fontSize: 14,
+            ),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 14,
+              vertical: 14,
+            ),
+            counterText: "",
+            enabledBorder: border(
+              error != null
+                  ? IpayStyle.error.withValues(alpha: 0.6)
+                  : IpayStyle.border,
+            ),
+            focusedBorder: border(
+              error != null ? IpayStyle.error : IpayStyle.ink,
+              1.5,
+            ),
+            border: border(IpayStyle.border),
           ),
         ),
-        if (hasError) ...[
-          const SizedBox(height: 4),
+        if (error != null) ...[
+          const SizedBox(height: 6),
           Text(
-            _fieldErrors[fieldName]!,
+            error,
             style: const TextStyle(
-              color: Colors.red,
+              color: IpayStyle.error,
               fontSize: 12,
               fontWeight: FontWeight.w500,
             ),
@@ -1752,35 +1471,11 @@ class _IpayPaymentsWidgetState extends State<IpayPaymentsWidget>
   }
 
   Widget _buildSubmitButton() {
-    return SizedBox(
-      width: double.infinity,
-      child: ElevatedButton(
-        onPressed: _isLoading ? null : _handlePayment,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: Colors.black,
-          foregroundColor: Colors.white,
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-          elevation: 2,
-        ),
-        child:
-            _isLoading
-                ? const SizedBox(
-                  height: 20,
-                  width: 20,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                  ),
-                )
-                : Text(
-                  'Payer ${_mycontrollerAmount.text.isEmpty ? "0" : _mycontrollerAmount.text} Francs FCFA',
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-      ),
+    final amount = _mycontrollerAmount.text.trim();
+    return IpayPrimaryButton(
+      label: 'Payer ${amount.isEmpty ? "0" : amount} FCFA',
+      loading: _isLoading,
+      onPressed: _handlePayment,
     );
   }
 

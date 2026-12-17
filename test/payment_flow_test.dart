@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -23,10 +23,9 @@ class _FakeServer {
   List<http.Request> get payments =>
       requests.where((r) => r.method == 'POST').toList();
 
-  List<String> get transactionIds =>
-      payments
-          .map((r) => (jsonDecode(r.body) as Map)['transaction_id'] as String)
-          .toList();
+  List<String> get transactionIds => payments
+      .map((r) => (jsonDecode(r.body) as Map)['transaction_id'] as String)
+      .toList();
 }
 
 http.Response _json(Object body, [int status = 200]) =>
@@ -41,35 +40,32 @@ Future<List<Map<String, dynamic>>> _pay(
   await tester.pumpWidget(
     MaterialApp(
       home: Builder(
-        builder:
-            (context) => Scaffold(
-              body: TextButton(
-                onPressed: () {
-                  (IpayPayments(
-                    amount: '1500',
-                    authorization: 'test-key',
-                    msisdn: '90123456',
-                    name: 'Awa Test',
-                    paymentType: type,
-                    country: Country.ne,
-                    currency: 'XOF',
-                    targetEnvironment: TargetEnvironment.sandbox,
-                    timeOut: 10,
-                    referencePrefix: 'shop',
-                    pan: '4111111111111111',
-                    exp: '12/30',
-                    cvv: '123',
-                  )..api = server.api).ipayPayment(
-                    context: context,
-                    callback:
-                        (result) => results.add(
-                          jsonDecode(result) as Map<String, dynamic>,
-                        ),
-                  );
-                },
-                child: const Text('Payer'),
-              ),
-            ),
+        builder: (context) => Scaffold(
+          body: TextButton(
+            onPressed: () {
+              (IpayPayments(
+                amount: '1500',
+                authorization: 'test-key',
+                msisdn: '90123456',
+                name: 'Awa Test',
+                paymentType: type,
+                country: Country.ne,
+                currency: 'XOF',
+                targetEnvironment: TargetEnvironment.sandbox,
+                timeOut: 10,
+                referencePrefix: 'shop',
+                pan: '4111111111111111',
+                exp: '12/30',
+                cvv: '123',
+              )..api = server.api).ipayPayment(
+                context: context,
+                callback: (result) =>
+                    results.add(jsonDecode(result) as Map<String, dynamic>),
+              );
+            },
+            child: const Text('Payer'),
+          ),
+        ),
       ),
     ),
   );
@@ -142,7 +138,7 @@ void main() {
     await _wait(tester, 30);
 
     expect(server.payments, hasLength(1));
-    await tester.tap(find.text('Retour'));
+    await tester.tap(find.text('Fermer'));
     await tester.pumpAndSettle();
     expect(results.single['status'], 'failed');
     expect(results.single['transaction_id'], server.transactionIds.single);
